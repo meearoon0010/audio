@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Audio Stretch – batch tempo/speed changer</title>
+<style>
+:root{--bg:#10131a;--card:#1a1f2b;--tx:#e8ecf4;--mut:#8b95a8;--ac:#4cc2ff;--ok:#4ade80;--er:#f87171}
+@media(prefers-color-scheme:light){:root{--bg:#f4f6fa;--card:#fff;--tx:#161a22;--mut:#5b6577;--ac:#0a7bc4}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:20px}
+main{max-width:760px;margin:auto}h1{font-size:22px;margin:0 0 4px}p.s{color:var(--mut);margin:0 0 16px}
+.c{background:var(--card);border-radius:12px;padding:16px;margin-bottom:14px}
+.drop{border:2px dashed var(--mut);text-align:center;padding:26px;border-radius:12px;cursor:pointer}
+.drop.h{border-color:var(--ac)}button,select{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--mut);background:transparent;color:var(--tx);cursor:pointer}
+button.p{background:var(--ac);color:#04121c;border:0;font-weight:600}button:disabled{opacity:.5}
+.r{display:grid;grid-template-columns:130px 1fr 70px;gap:10px;align-items:center;margin:8px 0}
+.r input[type=range]{width:100%}.g{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.f{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #8883;font-size:13px}
+.f span:last-child{color:var(--mut);white-space:nowrap}.ok{color:var(--ok)!important}.er{color:var(--er)!important}
+progress{width:100%}.b{display:flex;gap:6px;align-items:center}.pl{padding:2px 8px;font-size:12px}small{color:var(--mut)}
+</style></head><body><main>
+<h1>Audio Stretch</h1>
+<p class="s">Batch tempo / speed changer. Runs 100% in your browser – files never leave your computer.</p>
+
+<div class="c"><div class="drop" id="drop">Drop audio files or a folder here, or use the buttons</div>
+<div class="g"><button id="bf">Add files</button><button id="bd">Add folder</button><button id="bc">Clear</button><small id="cnt">0 files</small></div>
+<input type="file" id="fi" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.opus" multiple hidden>
+<input type="file" id="di" webkitdirectory hidden></div>
+
+<div class="c">
+<div class="r"><label>Mode</label><select id="mode"><option value="tempo">Tempo – change speed, keep pitch</option><option value="speed">Speed – change speed and pitch (like tape)</option></select><span></span></div>
+<div class="r"><label>Speed / tempo</label><input type="range" id="t" min="0.25" max="4" step="0.01" value="1"><b id="tv">1.00×</b></div>
+<div class="r" id="sm"><label>Smoothness</label><input type="range" id="s" min="1" max="5" step="1" value="3"><b id="sv">3</b></div>
+<small id="sh"></small>
+<div class="r"><label>Output format</label><select id="fmt"><option value="24">WAV 24-bit (lossless)</option><option value="32">WAV 32-bit float (lossless)</option><option value="16">WAV 16-bit (dithered)</option></select><span></span></div>
+</div>
+
+<div class="c"><div class="g"><button class="p" id="go" disabled>Process &amp; save</button><small id="dirn">Choose destination when you click (Chrome/Edge); otherwise files download.</small></div>
+<progress id="pb" value="0" max="1" hidden></progress><div id="list"></div></div>
+<small>Output is lossless WAV at the original sample rate and channel count, so there is no extra compression loss. Using a lossy source (MP3) cannot restore detail already lost.</small>
+</main>
+<script>
+const $=id=>document.getElementById(id);let items=[],cur=null;const au=new Audio();au.onended=()=>{cur=null;render()};
+const AC=window.AudioContext||window.webkitAudioContext;
+const hints=["Fastest, best for speech","","Balanced (recommended)","","Smoothest, best for music (slower)"];
+const P={1:[30,.5],2:[40,.5],3:[50,.75],4:[65,.75],5:[80,.875]}; // [window ms, overlap]
+function ui(){const t=+$('t').value;$('tv').textContent=t.toFixed(2)+'×';$('sv').textContent=$('s').value;
+$('sh').textContent=$('mode').value=='tempo'?'Smoothness: '+(hints[$('s').value-1]||'Intermediate quality/speed trade-off'):'';
+$('sm').style.opacity=$('mode').value=='tempo'?1:.35;$('go').disabled=!items.length;$('cnt').textContent=items.length+' file(s)'}
+['t','s','mode'].forEach(i=>$(i).oninput=ui);
+function add(fs){for(const f of fs)if(/^audio\//.test(f.type)||/\.(mp3|wav|flac|ogg|m4a|aac|opus|wma|aiff?)$/i.test(f.name))
+items.push({f,path:f.webkitRelativePath||f.name,st:'queued'});render()}
+function render(){$('list').innerHTML=items.map((i,n)=>{const c=i.st=='done'?'ok':i.st.startsWith('error')?'er':'';
+return `<div class="f"><span>${i.path.replace(/</g,'&lt;')}</span><span class="b"><button class="pl" data-p="${n}i">${cur==n+'i'?'■':'▶'} In</button><button class="pl" data-p="${n}o" ${i.url?'':'disabled'}>${cur==n+'o'?'■':'▶'} Out</button><span class="${c}">${i.st}</span></span></div>`}).join('');ui()}
+$('list').onclick=e=>{const b=e.target.closest('[data-p]');if(!b)return;const k=b.dataset.p;
+if(cur===k){au.pause();cur=null;render();return}
+const it=items[parseInt(k)];au.src=k.endsWith('i')?(it.inUrl||(it.inUrl=URL.createObjectURL(it.f))):it.url;
+au.play().catch(()=>{});cur=k;render()};
+$('bf').onclick=()=>$('fi').click();$('bd').onclick=()=>$('di').click();$('bc').onclick=()=>{au.pause();cur=null;items.forEach(i=>{i.url&&URL.revokeObjectURL(i.url);i.inUrl&&URL.revokeObjectURL(i.inUrl)});items=[];render()};
+$('fi').onchange=e=>{add(e.target.files);e.target.value=''};$('di').onchange=e=>{add(e.target.files);e.target.value=''};
+const d=$('drop');d.onclick=()=>$('fi').click();
+d.ondragover=e=>{e.preventDefault();d.classList.add('h')};d.ondragleave=()=>d.classList.remove('h');
+d.ondrop=async e=>{e.preventDefault();d.classList.remove('h');const out=[];
+async function walk(en,p){if(en.isFile)await new Promise(r=>en.file(f=>{Object.defineProperty(f,'webkitRelativePath',{value:p+f.name});out.push(f);r()}));
+else if(en.isDirectory){const rd=en.createReader();let b;do{b=await new Promise(r=>rd.readEntries(r));for(const c of b)await walk(c,p+en.name+'/')}while(b.length)}}
+const its=[...e.dataTransfer.items].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry());
+if(its[0])for(const en of its)if(en)await walk(en,'');else{}
+add(out.length?out:e.dataTransfer.files)};
+
+const tick=()=>new Promise(r=>setTimeout(r));
+async function stretch(chs,sr,tempo,winMs,ov,prog){
+const N=(Math.round(sr*winMs/1000)>>3)<<3,Hs=Math.round(N*(1-ov)),S=Hs>>1,len=chs[0].length,pad=N*2+S*2+64;
+const X=chs.map(c=>{const a=new Float32Array(len+pad);a.set(c);return a});
+const m=new Float32Array(len+pad);for(const x of X)for(let i=0;i<len;i++)m[i]+=x[i]/X.length;
+const dm=new Float32Array((len+pad>>3)+1);for(let i=0;i<dm.length-1;i++){let s=0;for(let j=0;j<8;j++)s+=m[i*8+j];dm[i]=s/8}
+const outLen=Math.ceil(len/tempo),out=chs.map(()=>new Float32Array(outLen+N+Hs));
+const w=new Float32Array(N),g=2*Hs/N;for(let i=0;i<N;i++)w[i]=.5-.5*Math.cos(2*Math.PI*i/N);
+const L=Hs>>3,sD=S>>3;let prev=0;
+for(let k=0;;k++){const nom=Math.round(k*Hs*tempo);if(nom>=len)break;let pos=0;
+if(k>0){const tg=prev+Hs,cD=nom>>3,tD=tg>>3;let best=-1e30,bc=cD;
+for(let c=Math.max(0,cD-sD);c<=cD+sD;c++){let xy=0,yy=1e-9;for(let i=0;i<L;i++){const y=dm[c+i];xy+=dm[tD+i]*y;yy+=y*y}
+const sc=xy/Math.sqrt(yy);if(sc>best){best=sc;bc=c}}
+best=-1e30;pos=bc*8;const ctr=pos;
+for(let c=Math.max(0,ctr-8);c<=ctr+8;c++){let xy=0,yy=1e-9;for(let i=0;i<Hs;i+=2){const y=m[c+i];xy+=m[tg+i]*y;yy+=y*y}
+const sc=xy/Math.sqrt(yy);if(sc>best){best=sc;pos=c}}}
+prev=pos;const o=k*Hs;
+for(let c=0;c<X.length;c++){const x=X[c],y=out[c];for(let i=0;i<N;i++)y[o+i]+=x[pos+i]*w[i]*g}
+if(k%250==0){prog(nom/len);await tick()}}
+return out.map(a=>a.subarray(0,outLen))}
+
+async function resample(buf,rate){const n=Math.ceil(buf.length/rate);
+const oc=new OfflineAudioContext(buf.numberOfChannels,n,buf.sampleRate),s=oc.createBufferSource();
+s.buffer=buf;s.playbackRate.value=rate;s.connect(oc.destination);s.start();
+const r=await oc.startRendering();return[...Array(r.numberOfChannels)].map((_,i)=>r.getChannelData(i))}
+
+function wav(chs,sr,bits){const n=chs[0].length,C=chs.length,B=bits/8,fl=bits==32,ds=n*C*B,b=new DataView(new ArrayBuffer(44+ds));
+const W=(o,s)=>[...s].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));
+W(0,'RIFF');b.setUint32(4,36+ds,true);W(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,fl?3:1,true);b.setUint16(22,C,true);
+b.setUint32(24,sr,true);b.setUint32(28,sr*C*B,true);b.setUint16(32,C*B,true);b.setUint16(34,bits,true);W(36,'data');b.setUint32(40,ds,true);
+let o=44;for(let i=0;i<n;i++)for(let c=0;c<C;c++){let v=chs[c][i];
+if(fl){b.setFloat32(o,v,true)}else if(bits==24){v=Math.max(-1,Math.min(1,v));let q=Math.round(v*8388607);b.setUint8(o,q&255);b.setUint8(o+1,q>>8&255);b.setUint8(o+2,q>>16&255)}
+else{v+=(Math.random()-Math.random())/32768;v=Math.max(-1,Math.min(1,v));b.setInt16(o,Math.round(v*32767),true)}o+=B}
+return new Blob([b],{type:'audio/wav'})}
+
+async function save(root,path,blob){if(root){const parts=path.split('/');let dir=root;
+for(const p of parts.slice(0,-1))dir=await dir.getDirectoryHandle(p,{create:true});
+const fh=await dir.getFileHandle(parts.pop(),{create:true}),ws=await fh.createWritable();await ws.write(blob);await ws.close()}
+else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=path.split('/').pop();a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);await tick()}}
+
+$('go').onclick=async()=>{let root=null;
+if(window.showDirectoryPicker){try{root=await showDirectoryPicker({mode:'readwrite'});$('dirn').textContent='Saving to folder: '+root.name}catch(e){return}}
+$('go').disabled=true;$('pb').hidden=false;const t=+$('t').value,mode=$('mode').value,[wm,ov]=P[$('s').value],bits=+$('fmt').value,ctx=new AC();
+for(let n=0;n<items.length;n++){const it=items[n];it.st='processing…';render();$('pb').value=n/items.length;
+try{const buf=await ctx.decodeAudioData(await it.f.arrayBuffer());let out;
+if(t==1)out=[...Array(buf.numberOfChannels)].map((_,i)=>buf.getChannelData(i));
+else if(mode=='speed')out=await resample(buf,t);
+else out=await stretch([...Array(buf.numberOfChannels)].map((_,i)=>buf.getChannelData(i)),buf.sampleRate,t,wm,ov,p=>{$('pb').value=(n+p)/items.length});
+let pk=0;for(const c of out)for(let i=0;i<c.length;i++){const a=Math.abs(c[i]);if(a>pk)pk=a}
+if(pk>1&&bits!=32){const k=.999/pk;for(const c of out)for(let i=0;i<c.length;i++)c[i]*=k}
+const base=it.path.replace(/\.[^./]+$/,'')+`_${mode=='tempo'?'tempo':'speed'}${t.toFixed(2)}x.wav`;
+const blob=wav(out,buf.sampleRate,bits);if(it.url)URL.revokeObjectURL(it.url);it.url=URL.createObjectURL(blob);await save(root,base,blob);it.st='done'}catch(e){it.st='error: '+(e.message||'cannot decode')}render()}
+$('pb').value=1;$('go').disabled=false};
+ui();
+</script></body></html>
