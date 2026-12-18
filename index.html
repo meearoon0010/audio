@@ -26,10 +26,11 @@ progress{width:100%}.b{display:flex;gap:6px;align-items:center}.pl{padding:2px 8
 <input type="file" id="di" webkitdirectory hidden></div>
 
 <div class="c">
-<div class="r"><label>Mode</label><select id="mode"><option value="tempo">Tempo – change speed, keep pitch</option><option value="speed">Speed – change speed and pitch (like tape)</option></select><span></span></div>
-<div class="r"><label>Speed / tempo</label><input type="range" id="t" min="0.25" max="4" step="0.01" value="1"><b id="tv">1.00×</b></div>
+<div class="r"><label>Mode</label><select id="mode"><option value="tempo">Tempo – change speed, keep pitch</option><option value="speed">Speed – change speed and pitch (like tape)</option><option value="paul">Extreme stretch – ambient/Paulstretch style (slow-down only)</option></select><span></span></div>
+<div class="r"><label id="tl">Speed / tempo</label><input type="range" id="t" min="0.25" max="4" step="0.01" value="1"><b id="tv">1.00×</b></div>
 <div class="r" id="sm"><label>Smoothness</label><input type="range" id="s" min="1" max="5" step="1" value="3"><b id="sv">3</b></div>
 <small id="sh"></small>
+<div class="r"><label>Sample rate</label><select id="sr"><option value="">Auto (device default)</option><option>44100</option><option>48000</option><option>96000</option></select><span></span></div>
 <div class="r"><label>Output format</label><select id="fmt"><option value="24">WAV 24-bit (lossless)</option><option value="32">WAV 32-bit float (lossless)</option><option value="16">WAV 16-bit (dithered)</option></select><span></span></div>
 </div>
 
@@ -43,9 +44,11 @@ const AC=window.AudioContext||window.webkitAudioContext;
 const hints=["Fastest, best for speech","","Balanced (recommended)","","Smoothest, best for music (slower)"];
 const P={1:[30,.5],2:[40,.5],3:[50,.75],4:[65,.75],5:[80,.875]}; // [window ms, overlap]
 function ui(){const t=+$('t').value;$('tv').textContent=t.toFixed(2)+'×';$('sv').textContent=$('s').value;
-$('sh').textContent=$('mode').value=='tempo'?'Smoothness: '+(hints[$('s').value-1]||'Intermediate quality/speed trade-off'):'';
-$('sm').style.opacity=$('mode').value=='tempo'?1:.35;$('go').disabled=!items.length;$('cnt').textContent=items.length+' file(s)'}
-['t','s','mode'].forEach(i=>$(i).oninput=ui);
+const M=$('mode').value;$('tl').textContent=M=='paul'?'Stretch factor':'Speed / tempo';
+$('sh').textContent=M=='tempo'?'Smoothness: '+(hints[$('s').value-1]||'Intermediate quality/speed trade-off'):M=='paul'?'Smoothness = window size ('+['0.1','0.2','0.4','0.7','1.0'][$('s').value-1]+' s). Larger = smoother, more washed-out. Output is much longer than the input.':'Speed mode uses a high-quality windowed-sinc resampler (no time-stretch artefacts).';
+$('sm').style.opacity=M=='speed'?.35:1;$('go').disabled=!items.length;$('cnt').textContent=items.length+' file(s)'}
+['t','s'].forEach(i=>$(i).oninput=ui);
+$('mode').oninput=()=>{const p=$('mode').value=='paul',t=$('t');t.min=p?1:.25;t.max=p?100:4;t.step=p?.5:.01;t.value=p?8:1;ui()};
 function add(fs){for(const f of fs)if(/^audio\//.test(f.type)||/\.(mp3|wav|flac|ogg|m4a|aac|opus|wma|aiff?)$/i.test(f.name))
 items.push({f,path:f.webkitRelativePath||f.name,st:'queued'});render()}
 function render(){$('list').innerHTML=items.map((i,n)=>{const c=i.st=='done'?'ok':i.st.startsWith('error')?'er':'';
@@ -86,10 +89,32 @@ for(let c=0;c<X.length;c++){const x=X[c],y=out[c];for(let i=0;i<N;i++)y[o+i]+=x[
 if(k%250==0){prog(nom/len);await tick()}}
 return out.map(a=>a.subarray(0,outLen))}
 
-async function resample(buf,rate){const n=Math.ceil(buf.length/rate);
-const oc=new OfflineAudioContext(buf.numberOfChannels,n,buf.sampleRate),s=oc.createBufferSource();
-s.buffer=buf;s.playbackRate.value=rate;s.connect(oc.destination);s.start();
-const r=await oc.startRendering();return[...Array(r.numberOfChannels)].map((_,i)=>r.getChannelData(i))}
+async function resample(buf,rate){const C=buf.numberOfChannels,len=buf.length,n=Math.ceil(len/rate),fc=Math.min(1,1/rate),H=Math.ceil(12/fc),R=1024;
+const K=new Float32Array(2*H*R+2);for(let m=0;m<K.length;m++){const d=m/R-H,x=d*fc,sn=Math.abs(x)<1e-9?1:Math.sin(Math.PI*x)/(Math.PI*x);
+K[m]=sn*fc*(.42+.5*Math.cos(Math.PI*d/H)+.08*Math.cos(2*Math.PI*d/H))}
+const out=[];for(let c=0;c<C;c++){const x=buf.getChannelData(c),y=new Float32Array(n);
+for(let j=0;j<n;j++){const p=j*rate,i0=Math.floor(p);let a=0;
+for(let i=i0-H+1;i<=i0+H;i++){if(i<0||i>=len)continue;const u=(i-p+H)*R,m=u|0,k=K[m]+(K[m+1]-K[m])*(u-m);a+=x[i]*k}
+y[j]=a;if(j%30000==0)await tick()}out.push(y)}return out}
+
+function fft(re,im,inv){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+for(let l=2;l<=n;l<<=1){const a=(inv?2:-2)*Math.PI/l,wr=Math.cos(a),wi=Math.sin(a);
+for(let i=0;i<n;i+=l){let cr=1,ci=0;for(let j=0;j<l/2;j++){const u=i+j,v=u+l/2,tr=re[v]*cr-im[v]*ci,ti=re[v]*ci+im[v]*cr;
+re[v]=re[u]-tr;im[v]=im[u]-ti;re[u]+=tr;im[u]+=ti;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+
+async function paul(chs,sr,st,sec,prog){const len=chs[0].length,outLen=Math.ceil(len*st);
+if(outLen*chs.length>3e8)throw new Error('output too long – lower the stretch factor');
+let N=1024;while(N<sr*sec)N<<=1;const h=N/2,hop=h/st,w=new Float32Array(N);for(let i=0;i<N;i++)w[i]=Math.pow(Math.max(0,1-Math.pow(i/h-1,2)),1.25);
+let pk0=0;for(const c of chs)for(let i=0;i<len;i++)pk0=Math.max(pk0,Math.abs(c[i]));
+const out=chs.map(()=>new Float32Array(outLen+N)),re=new Float64Array(N),im=new Float64Array(N),F=Math.ceil(outLen/h);
+for(let f=0;f<F;f++){const ip=Math.floor(f*hop),o=f*h;
+for(let c=0;c<chs.length;c++){const x=chs[c];for(let i=0;i<N;i++){re[i]=(ip+i<len?x[ip+i]:0)*w[i];im[i]=0}
+fft(re,im,false);for(let k=0;k<=h;k++){const m=Math.hypot(re[k],im[k]),ph=Math.random()*2*Math.PI;
+re[k]=m*Math.cos(ph);im[k]=k==0||k==h?0:m*Math.sin(ph);if(k>0&&k<h){re[N-k]=re[k];im[N-k]=-im[k]}}
+fft(re,im,true);const y=out[c];for(let i=0;i<N;i++)y[o+i]+=re[i]/N*w[i]}
+if(f%6==0){prog(f/F);await tick()}}
+let pk=0;const r=out.map(a=>a.subarray(0,outLen));for(const c of r)for(let i=0;i<outLen;i++)pk=Math.max(pk,Math.abs(c[i]));
+const g=pk?Math.min(pk0||1,.98)/pk:1;for(const c of r)for(let i=0;i<outLen;i++)c[i]*=g;return r}
 
 function wav(chs,sr,bits){const n=chs[0].length,C=chs.length,B=bits/8,fl=bits==32,ds=n*C*B,b=new DataView(new ArrayBuffer(44+ds));
 const W=(o,s)=>[...s].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));
@@ -107,15 +132,16 @@ else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.down
 
 $('go').onclick=async()=>{let root=null;
 if(window.showDirectoryPicker){try{root=await showDirectoryPicker({mode:'readwrite'});$('dirn').textContent='Saving to folder: '+root.name}catch(e){return}}
-$('go').disabled=true;$('pb').hidden=false;const t=+$('t').value,mode=$('mode').value,[wm,ov]=P[$('s').value],bits=+$('fmt').value,ctx=new AC();
+$('go').disabled=true;$('pb').hidden=false;const t=+$('t').value,mode=$('mode').value,[wm,ov]=P[$('s').value],bits=+$('fmt').value,ctx=$('sr').value?new AC({sampleRate:+$('sr').value}):new AC(),used=new Set();
 for(let n=0;n<items.length;n++){const it=items[n];it.st='processing…';render();$('pb').value=n/items.length;
 try{const buf=await ctx.decodeAudioData(await it.f.arrayBuffer());let out;
-if(t==1)out=[...Array(buf.numberOfChannels)].map((_,i)=>buf.getChannelData(i));
+if(t==1&&mode!='paul')out=[...Array(buf.numberOfChannels)].map((_,i)=>buf.getChannelData(i));
 else if(mode=='speed')out=await resample(buf,t);
+else if(mode=='paul')out=await paul([...Array(buf.numberOfChannels)].map((_,i)=>buf.getChannelData(i)),buf.sampleRate,t,[.1,.2,.4,.7,1][$('s').value-1],p=>{$('pb').value=(n+p)/items.length});
 else out=await stretch([...Array(buf.numberOfChannels)].map((_,i)=>buf.getChannelData(i)),buf.sampleRate,t,wm,ov,p=>{$('pb').value=(n+p)/items.length});
 let pk=0;for(const c of out)for(let i=0;i<c.length;i++){const a=Math.abs(c[i]);if(a>pk)pk=a}
 if(pk>1&&bits!=32){const k=.999/pk;for(const c of out)for(let i=0;i<c.length;i++)c[i]*=k}
-const base=it.path.replace(/\.[^./]+$/,'')+`_${mode=='tempo'?'tempo':'speed'}${t.toFixed(2)}x.wav`;
+let base=it.path.replace(/\.[^./]+$/,'')+`_${mode}${t.toFixed(2)}x.wav`,q=2;while(used.has(base))base=base.replace(/(_\d+)?\.wav$/,`_${q++}.wav`);used.add(base);
 const blob=wav(out,buf.sampleRate,bits);if(it.url)URL.revokeObjectURL(it.url);it.url=URL.createObjectURL(blob);await save(root,base,blob);it.st='done'}catch(e){it.st='error: '+(e.message||'cannot decode')}render()}
 $('pb').value=1;$('go').disabled=false};
 ui();
